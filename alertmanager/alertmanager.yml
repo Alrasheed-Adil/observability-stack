@@ -1,0 +1,30 @@
+global:
+  smtp_smarthost: mailpit:1025
+  smtp_from: alerts@observability.local
+  smtp_require_tls: false
+
+route:
+  receiver: oncall-email
+  group_by: [alertname, service]
+  group_wait: 15s # collect alerts that fire together into one email
+  group_interval: 1m
+  repeat_interval: 4h
+  routes:
+    # Warnings are batched for longer: they need attention today, not right now.
+    - matchers: ['severity="warning"']
+      receiver: oncall-email
+      group_wait: 1m
+
+receivers:
+  - name: oncall-email
+    email_configs:
+      - to: oncall@observability.local
+        send_resolved: true
+        headers:
+          Subject: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} {{ with .CommonLabels.service }}on {{ . }}{{ end }}'
+
+inhibit_rules:
+  # If a service is down, its error-rate and latency alerts are noise: only page for the root cause.
+  - source_matchers: ['alertname="EndpointDown"']
+    target_matchers: ['alertname=~"HighErrorRate|HighLatency|ErrorBudgetBurn.*"']
+    equal: [service]

@@ -1,0 +1,8 @@
+modules:
+  # Up if the endpoint answers 2xx within 5 seconds. For HTTPS targets this also reports certificate expiry.
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      follow_redirects: true
