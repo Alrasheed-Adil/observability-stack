@@ -67,10 +67,14 @@ echo "Grafana"
 wait_for "Grafana is healthy" 60 curl -fsS "$GRAFANA/api/health"
 dashboards=$(curl -fsS "$GRAFANA/api/search?tag=observability-stack" | jq length)
 [[ $dashboards -eq 3 ]] && pass "3 dashboards provisioned" || fail "expected 3 dashboards, found $dashboards"
-for ds in prometheus loki tempo; do
-  curl -fsS -u "admin:${GRAFANA_ADMIN_PASSWORD:-admin}" "$GRAFANA/api/datasources/uid/$ds/health" | jq -e '.status == "OK"' >/dev/null &&
+GF_AUTH="admin:${GRAFANA_ADMIN_PASSWORD:-admin}"
+for ds in prometheus loki; do
+  curl -fsS -u "$GF_AUTH" "$GRAFANA/api/datasources/uid/$ds/health" | jq -e '.status == "OK"' >/dev/null &&
     pass "$ds datasource healthy" || fail "$ds datasource unhealthy"
 done
+# Grafana has no health endpoint for Tempo datasources; call Tempo through Grafana's datasource proxy instead.
+curl -fsS -u "$GF_AUTH" "$GRAFANA/api/datasources/proxy/uid/tempo/api/echo" | grep -q echo &&
+  pass "tempo datasource reachable from Grafana" || fail "tempo datasource unreachable from Grafana"
 
 echo "Alerting (breaking payments-api on purpose)"
 curl -fsS -X POST "$PAYMENTS/chaos" -H 'Content-Type: application/json' -d '{"failureRate": 1}' >/dev/null
