@@ -1,0 +1,10 @@
+apiVersion: 1
+
+providers:
+  - name: observability-stack
+    folder: Observability stack
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false # dashboards are code: change the JSON in git, not in the UI
+    options:
+      path: /var/lib/grafana/dashboards
