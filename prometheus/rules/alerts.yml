@@ -1,0 +1,123 @@
+# Every alert has a severity (critical = act now, warning = act today), a summary that says what is wrong
+# and where, and a runbook link: the person woken up should know the first three things to check.
+groups:
+  - name: availability
+    rules:
+      - alert: EndpointDown
+        expr: probe_success == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.instance }} is not responding'
+          description: 'The health check has failed for over a minute.'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#endpointdown
+
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Prometheus cannot scrape {{ $labels.job }}/{{ $labels.instance }}'
+          description: 'Either the process is down or its /metrics endpoint is unreachable.'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#targetdown
+
+      - alert: CertificateExpiresSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 14
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'TLS certificate for {{ $labels.instance }} expires in {{ $value | humanize }} days'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#certificateexpiressoon
+
+  - name: red
+    rules:
+      - alert: HighErrorRate
+        expr: service:http_errors:ratio_rate5m > 0.05 and service:http_requests:rate5m > 0.1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.service }}: {{ $value | humanizePercentage }} of requests are failing'
+          description: 'More than 5% of requests returned 5xx for 2 minutes.'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#higherrorrate
+
+      - alert: HighLatency
+        expr: service:http_latency:p95_5m > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.service }}: p95 latency is {{ $value | humanizeDuration }}'
+          description: '95th percentile response time has been above 500 ms for 5 minutes.'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#highlatency
+
+  # Multi-window, multi-burn-rate alerts (Google SRE workbook, chapter 5).
+  # Burn rate 14.4 for 1h spends 2% of a 30-day budget; 6 for 6h spends 5%. The short window (5m / 30m)
+  # must agree, so the alert also clears quickly once the problem stops.
+  - name: slo-burn
+    rules:
+      - alert: ErrorBudgetBurnFast
+        expr: |
+          slo:sli_error:ratio_rate1h > (14.4 * 0.005)
+          and slo:sli_error:ratio_rate5m > (14.4 * 0.005)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.service }} is burning its error budget 14x too fast'
+          description: 'At this rate the whole 30-day error budget is gone in about two days.'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#errorbudgetburn
+
+      - alert: ErrorBudgetBurnSlow
+        expr: |
+          slo:sli_error:ratio_rate6h > (6 * 0.005)
+          and slo:sli_error:ratio_rate30m > (6 * 0.005)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.service }} is burning its error budget 6x too fast'
+          description: 'At this rate the 30-day error budget runs out in five days.'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#errorbudgetburn
+
+  - name: resources
+    rules:
+      - alert: HostDiskWillFillIn24h
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}[6h], 24 * 3600) < 0
+          and node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes < 0.2
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Disk {{ $labels.mountpoint }} will be full within 24 hours at the current rate'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#hostdiskwillfillin24h
+
+      - alert: HostHighMemory
+        expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Host memory is {{ $value | humanizePercentage }} used'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#hosthighmemory
+
+      - alert: HostHighCpu
+        expr: 1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Host CPU is {{ $value | humanizePercentage }} busy'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#hosthighcpu
+
+      - alert: ContainerRestarting
+        expr: changes(container_start_time_seconds{name!=""}[15m]) > 2
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Container {{ $labels.name }} restarted {{ $value }} times in 15 minutes'
+          runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#containerrestarting

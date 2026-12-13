@@ -1,0 +1,42 @@
+# Pre-computed series: dashboards and alerts read these instead of re-running the same heavy queries.
+groups:
+  - name: red
+    rules:
+      - record: service:http_requests:rate5m
+        expr: sum by (service) (rate(http_server_requests_total[5m]))
+
+      - record: service:http_errors:ratio_rate5m
+        expr: |
+          sum by (service) (rate(http_server_requests_total{status=~"5.."}[5m]))
+          /
+          sum by (service) (rate(http_server_requests_total[5m]))
+
+      - record: service:http_latency:p95_5m
+        expr: histogram_quantile(0.95, sum by (service, le) (rate(http_server_request_duration_seconds_bucket[5m])))
+
+  # SLO: 99.5% of shop-api requests succeed (no 5xx) over 30 days. Error budget = 0.5%.
+  # The error ratio is recorded over several windows for multi-window burn-rate alerting (see alerts.yml).
+  - name: slo-shop-api
+    rules:
+      - record: slo:sli_error:ratio_rate5m
+        expr: |
+          sum by (service) (rate(http_server_requests_total{service="shop-api", status=~"5.."}[5m]))
+          / sum by (service) (rate(http_server_requests_total{service="shop-api"}[5m]))
+      - record: slo:sli_error:ratio_rate30m
+        expr: |
+          sum by (service) (rate(http_server_requests_total{service="shop-api", status=~"5.."}[30m]))
+          / sum by (service) (rate(http_server_requests_total{service="shop-api"}[30m]))
+      - record: slo:sli_error:ratio_rate1h
+        expr: |
+          sum by (service) (rate(http_server_requests_total{service="shop-api", status=~"5.."}[1h]))
+          / sum by (service) (rate(http_server_requests_total{service="shop-api"}[1h]))
+      - record: slo:sli_error:ratio_rate6h
+        expr: |
+          sum by (service) (rate(http_server_requests_total{service="shop-api", status=~"5.."}[6h]))
+          / sum by (service) (rate(http_server_requests_total{service="shop-api"}[6h]))
+      - record: slo:sli_error:ratio_rate30d
+        expr: |
+          sum by (service) (increase(http_server_requests_total{service="shop-api", status=~"5.."}[30d]))
+          / sum by (service) (increase(http_server_requests_total{service="shop-api"}[30d]))
+      - record: slo:error_budget:remaining_ratio
+        expr: 1 - (slo:sli_error:ratio_rate30d / 0.005)

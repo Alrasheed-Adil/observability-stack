@@ -1,0 +1,74 @@
+# Unit tests for the alert rules, run with: promtool test rules prometheus/tests/alerts.test.yml
+# They prove each alert fires when it should, and stays quiet when it shouldn't.
+rule_files:
+  - ../rules/recording.yml
+  - ../rules/alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: HighErrorRate fires after 2 minutes of >5% errors
+    interval: 15s
+    input_series:
+      # 10 req/s, of which 1 req/s fails (10%)
+      - series: 'http_server_requests_total{service="shop-api", status="201"}'
+        values: '0+135x40'
+      - series: 'http_server_requests_total{service="shop-api", status="502"}'
+        values: '0+15x40'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: HighErrorRate
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: { service: shop-api, severity: critical }
+            exp_annotations:
+              summary: 'shop-api: 10% of requests are failing'
+              description: 'More than 5% of requests returned 5xx for 2 minutes.'
+              runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#higherrorrate
+
+  - name: A normal 1% error rate does not alert
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_total{service="shop-api", status="201"}'
+        values: '0+148x40'
+      - series: 'http_server_requests_total{service="shop-api", status="502"}'
+        values: '0+1.5x40'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  - name: EndpointDown after a minute of failed probes
+    interval: 15s
+    input_series:
+      - series: 'probe_success{instance="http://payments-api:3001/health", service="payments-api"}'
+        values: '1 1 1 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: EndpointDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: EndpointDown
+        exp_alerts:
+          - exp_labels: { instance: 'http://payments-api:3001/health', service: payments-api, severity: critical }
+            exp_annotations:
+              summary: 'http://payments-api:3001/health is not responding'
+              description: 'The health check has failed for over a minute.'
+              runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#endpointdown
+
+  - name: Certificate expiry warning under 14 days
+    interval: 1m
+    input_series:
+      # expires 10 days after t=0
+      - series: 'probe_ssl_earliest_cert_expiry{instance="https://example.com"}'
+        values: '864000x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CertificateExpiresSoon
+        exp_alerts:
+          - exp_labels: { instance: 'https://example.com', severity: warning }
+            exp_annotations:
+              summary: 'TLS certificate for https://example.com expires in 9.99 days'
+              runbook_url: https://github.com/Alrasheed-Adil/observability-stack/blob/main/docs/runbooks.md#certificateexpiressoon
